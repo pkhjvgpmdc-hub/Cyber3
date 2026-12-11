@@ -734,7 +734,7 @@ function elecOf(score){return 0.15*(1+0.05*score);}
 function defaults(){
   var cfg=[];for(var i=0;i<12;i++) cfg.push(null);
   cfg[0]=cfgNew();   // un poste de base déjà installé au départ
-  return {money:100,closeAt:24*60,day:1,rep:3,price:2.5,fibre:false,ac:false,neon:false,drinks:0,staff:0,guard:false,pcCfg:cfg,reno:0,me:{cpu:0,gpu:0,ssd:0,mic:0,act:'free'},fur:{sofa:0,table:0,rug:0,chairs:0,poufs:0,plants:0},arc:[null,null,null,null]};
+  return {money:100,closeAt:24*60,day:1,rep:3,price:2.5,fibre:false,ac:false,cart:false,neon:false,drinks:0,staff:0,guard:false,pcCfg:cfg,reno:0,me:{cpu:0,gpu:0,ssd:0,mic:0,act:'free'},fur:{sofa:0,table:0,rug:0,chairs:0,poufs:0,plants:0},arc:[null,null,null,null]};
 }
 function load(){
   try{
@@ -1480,8 +1480,8 @@ function updateClients(dts,dtm){
       c.sitClock+=dtm; c.sitT-=dtm;
       if(!c.casual) c.wait+=dtm*0.35; else c.stay-=dtm;
       if(c.drinkAt2!==null&&c.sitClock>=c.drinkAt2){ c.drinkAt2=null; if(S.drinks>0) c.drinkReq={t:0}; }
-      if(c.drinkReq){ c.drinkReq.t+=dtm; if(c.drinkReq.t>45){ c.drinkReq=null; c.claim=false; addRep(-0.02); } }
-      if(c.sitT<=0){
+      if(c.drinkReq){ c.drinkReq.t+=dtm; if(c.drinkReq.t>45){ c.drinkReq=null; c.claim=false; disappoint(c); c.sitT=0; } }
+      if(c.sitT<=0&&!c.drinkReq){
         releaseAct(c); c.drinkReq=null; c.claim=false;
         if(c.casual) casualNext(c); else{ c.state='wait'; c.actCool=rnd(5,12); }
       }
@@ -1495,10 +1495,12 @@ function updateClients(dts,dtm){
       var pc=c.pc;
       if(pc.state==='busy'){
         var sc=scoreOf(pc.i);
-        c.played+=dtm; c.remain-=dtm;
-        c.bill+=rateOf(sc)*dtm/60;
-        R.elec+=dtm/60*elecOf(sc);
-        if(c.drinkAt!==null&&c.played>=c.drinkAt){
+        if(c.remain>0){
+          c.played+=dtm; c.remain-=dtm;
+          c.bill+=rateOf(sc)*dtm/60;
+          R.elec+=dtm/60*elecOf(sc);
+        }
+        if(c.drinkAt!==null&&c.played>=c.drinkAt&&c.remain>0){
           c.drinkAt=null;
           if(S.drinks>0){ c.drinkReq={t:0}; }
         }
@@ -1506,9 +1508,9 @@ function updateClients(dts,dtm){
           pc.state='broken'; pc.brokenT=0; pc.repair=0; pc.fixing=false;
           log('Le poste '+(pc.i+1)+' est en panne.');
         }
-        if(c.remain<=0){
-          addRep(0.04); R.served++;
-          if(Math.random()<runChance()) startRun(c); else startPay(c);
+        if(c.remain<=0&&!c.drinkReq){
+          if(!c.disap) addRep(0.04); R.served++;
+          if(!c.disap&&Math.random()<runChance()) startRun(c); else startPay(c);
         }
       }else if(pc.state==='broken'){
         pc.brokenT+=dtm;
@@ -1519,7 +1521,7 @@ function updateClients(dts,dtm){
       }
       if(c.state==='play'&&c.drinkReq){
         c.drinkReq.t+=dtm;
-        if(c.drinkReq.t>45){ c.drinkReq=null; c.claim=false; addRep(-0.03); log('Une boisson n\'est jamais arrivée.'); }
+        if(c.drinkReq.t>45){ c.drinkReq=null; c.claim=false; disappoint(c); c.remain=Math.min(c.remain,0); }
       }
     }else if(c.state==='pay'){
       follow(c,dts,85);
@@ -1560,6 +1562,10 @@ function repairPc(pc){
   pc.repair=0; pc.fixing=false; pc.state=pc.client?'busy':'free'; pc.brokenT=0;
   floatTxt(pc.cx,pc.dy-24,'Réparé','#4dffb0'); spark(pc.cx,pc.cy,'#4dffb0');
 }
+function disappoint(c){
+  c.disap=true; addRep(-0.1); R.disappointed=(R.disappointed||0)+1;
+  floatTxt(c.x,c.y-34,'Déçu 😞','#ff9f5d'); log('Un client part déçu : sa boisson est arrivée trop tard.');
+}
 function deliverDrink(c){
   if(!c.drinkReq||S.drinks<=0) return false;
   S.drinks--; S.money+=DRINK_PRICE; R.dayDrinks+=DRINK_PRICE; addRep(0.02);
@@ -1577,7 +1583,8 @@ function updateRepairs(dts){
 }
 
 /* ---------- Employés (jusqu'à 4) ---------- */
-var MAXSTAFF=4, CUPS=3;
+var MAXSTAFF=4, CUPS=3, CUPS_CART=6;
+function capOf(){ return S.cart?CUPS_CART:CUPS; }
 var EMP_COL=[{body:'#ff3fb4',hair:'#14141c',skin:'#d9a273'},{body:'#3fa7ff',hair:'#3a2312',skin:'#f0c8a0'},{body:'#ffb13f',hair:'#14141c',skin:'#b97c52'},{body:'#7cff6b',hair:'#6b3b12',skin:'#e3b48a'}];
 var EMP_HOME=[[0,0],[-28,0],[0,24],[-28,24]];
 function hireEmp(){
@@ -1661,7 +1668,7 @@ function empConsider(e,dts){
 function empBatch(e){
   var inFlight=0; R.clients.forEach(function(c){ if(c.claim) inFlight++; });
   var extra=[];
-  while(e.carry+extra.length<CUPS&&S.drinks>inFlight+extra.length){
+  while(e.carry+extra.length<capOf()&&S.drinks>inFlight+extra.length){
     var best=null,bd=1e9;
     R.clients.forEach(function(c){
       if(!c.drinkReq||c.claim||extra.indexOf(c)>=0) return;
@@ -1700,7 +1707,14 @@ function updateEmp(e,dts){
     st.pc.repair+=dts/1.8;
     if(st.pc.repair>=1){repairPc(st.pc); st.pc.rClaim=null; e.steps.shift();}
   }else if(st.act==='cashin'){ if(st.c.state==='pay'&&st.c.atCounter) cashIn(st.c); st.c.cClaim=null; e.steps.shift(); }
-  else if(st.act==='pickup'){ e.carry++; e.steps.shift(); empBatch(e); }
+  else if(st.act==='pickup'){ e.carry++; e.steps.shift(); empBatch(e); e.gw=0; if(e.carry<capOf()&&S.drinks>e.carry) e.steps.unshift({act:'gather'}); }
+  else if(st.act==='gather'){
+    // attend un court instant au bar pour emporter plusieurs boissons d'un coup
+    e.gw=(e.gw||0)+dts; e.gt=(e.gt||0)+dts;
+    if(e.gt>=0.4){ e.gt=0; var nb=e.steps.length; var g0=e.steps.shift(); empBatch(e); e.steps.unshift(g0); }
+    var urgent=false; R.clients.forEach(function(c){ if(c.drinkReq&&c.claim!==e&&c.drinkReq.t>30) urgent=true; });
+    if(e.carry>=capOf()||e.gw>=3.5||urgent) e.steps.shift();
+  }
   else if(st.act==='deliver'){
     if(st.c.drinkReq&&(st.c.state==='play'||st.c.state==='sit')) deliverDrink(st.c);
     if(st.c.claim===e) st.c.claim=false;
@@ -1896,6 +1910,8 @@ var ITEMS=[
    cost:function(){return 450;},done:function(){return S.neon;},buy:function(){S.neon=true;log('L\'enseigne néon est allumée.');}},
   {id:'ac',title:function(){return 'Climatisation';},desc:function(){return 'Les machines chauffent moins : deux fois moins de pannes.';},
    cost:function(){return 250;},done:function(){return S.ac;},buy:function(){S.ac=true;log('Climatisation installée.');}},
+  {id:'cart',title:function(){return 'Chariot à boissons';},desc:function(){return 'Les employés emportent jusqu\'à 6 verres par trajet au lieu de 3.';},
+   cost:function(){return 60;},done:function(){return !!S.cart;},doneLabel:'Acquis',buy:function(){S.cart=true;}},
   {id:'drinks',title:function(){return 'Dix boissons';},desc:function(){return 'Pour le frigo. Revendues '+eur(DRINK_PRICE)+' pièce.';},
    cost:function(){return 12;},done:function(){return false;},buy:function(){S.drinks+=10;R.warnedStock=false;}}
 ];
@@ -2067,13 +2083,13 @@ var CATALOG=[
   {k:'deco',n:'Décoration',i:'🪴',items:['reno','rug','plants','neon']},
   {k:'arc',n:'Consoles et bornes d’arcade',i:'🕹',items:['arc0','arc1','arc2']},
   {k:'perso',n:'Mon setup perso',i:'💻',items:['mecpu','megpu','ssd','mic','act']},
-  {k:'svc',n:'Services',i:'⚙',items:['guard','staff','fire','fibre','ac','drinks']}
+  {k:'svc',n:'Services',i:'⚙',items:['guard','staff','fire','cart','fibre','ac','drinks']}
 ];
 var PARTLAB={cpu:'Processeur',gpu:'Carte graphique',screen:'Écran',kb:'Clavier et souris',desk:'Bureau',chair:'Siège'};
 var PARTIMG={desk:['computers/desk_1','computers/desk_3'],chair:['chairs/stool_bar','chairs/chair_gamer_a'],cpu:['computers/pc_tower_1','computers/pc_tower_2','computers/pc_tower_3','computers/pc_tower_4'],kb:['computers/mouse','computers/keyboard_rgb','computers/headset_blue']};
 var PARTEMO={screen:'🖥',gpu:'🎛'};
 var ITEMIMG={table:'furniture/table_wood',chairs:'chairs/lounge_a',poufs:'chairs/bean_bag',rug:'floors/rug_red',plants:'decoration/plant_1',neon:'neon/sign_cyberdream',reno:'walls/wall_corner_windows',arc0:'arcade/arcade_pacman',arc1:'arcade/arcade_fighter',arc2:'arcade/arcade_racing'};
-var ITEMEMO={guard:'💂',staff:'🧑‍💼',fire:'👋',fibre:'📶',ac:'❄️',drinks:'🥤',mecpu:'💻',megpu:'🎮',ssd:'💾',mic:'🎙',act:'🔁'};
+var ITEMEMO={guard:'💂',staff:'🧑‍💼',fire:'👋',fibre:'📶',ac:'❄️',drinks:'🥤',cart:'🛒',mecpu:'💻',megpu:'🎮',ssd:'💾',mic:'🎙',act:'🔁'};
 function imgSrc(k){ return (window.CD_ASSETS&&window.CD_ASSETS[k])||('assets/'+k+'.png'); }
 var curCat='comp', scrollMem={}, dockEl=$('#dock'), rowEl2=$('#cardrow');
 function itemById(id){ for(var i=0;i<ITEMS.length;i++){ if(ITEMS[i].id===id) return ITEMS[i]; } return null; }
@@ -2119,6 +2135,7 @@ function itemInfo(id){
     case 'guard': return {name:S.guard?'Agent de sécurité (embauché)':'Agent de sécurité',fx:'Rattrape ceux qui partent sans payer',cond:'Salaire : '+eur(GUARD_WAGE)+' par jour'};
     case 'staff': return {name:S.staff?'Employés ('+S.staff+'/'+MAXSTAFF+')':'Employé',fx:'Encaisse, répare et sert les boissons',cond:'Salaire : '+eur(WAGE)+' par jour chacun · embauché : '+S.staff};
     case 'fire': return {name:'Licencier un employé',fx:'Réduit l\u2019équipe de un',cond:'Employés actuels : '+S.staff};
+    case 'cart': return {name:'Chariot à boissons',fx:'6 verres par trajet (au lieu de 3)',cond:S.cart?'Les employés l\u2019utilisent déjà':'Sert plus de clients d\u2019un seul passage'};
     case 'drinks': return {name:'Réassort : 10 boissons',fx:'Revendues '+eur(DRINK_PRICE)+' pièce',cond:'Stock actuel : '+S.drinks};
     case 'mecpu': return {name:'PC perso · processeur',fx:'Gains du PC perso augmentés',cond:'Actuellement : '+ME_CPU[S.me.cpu].n};
     case 'megpu': return {name:'PC perso · carte graphique',fx:'Streaming et minage améliorés',cond:'Actuellement : '+ME_GPU[S.me.gpu].n};
@@ -2814,7 +2831,14 @@ function scenePeople(){
     var b=bubbleOf(c);
     if(b) add(pp.X+pp.Z+0.5+(pose.bias||0),function(){ bubble(pp.x,pp.y,b.kind,b.txt,b.ratio); });
   });
-  R.emps.forEach(function(e){ person(e.view.o,e.x,e.y,e.ang,{carry:e.carry>0},-2-e.idx); });
+  R.emps.forEach(function(e){ var pp2=person(e.view.o,e.x,e.y,e.ang,{carry:e.carry>0&&!S.cart},-2-e.idx);
+    if(S.cart&&pp2) add(pp2.X+pp2.Z+0.6,function(){ var cx=pp2.X+16,cz=pp2.Z+16; var a=P(cx-9,cz-9,16),b=P(cx+9,cz-9,16),c2=P(cx+9,cz+9,16),d=P(cx-9,cz+9,16),a0=P(cx-9,cz+9,3),d0=P(cx+9,cz+9,3),b0=P(cx+9,cz-9,3);
+      g.save(); g.fillStyle='#5b6a8c'; g.beginPath(); g.moveTo(d[0],d[1]); g.lineTo(c2[0],c2[1]); g.lineTo(d0[0],d0[1]); g.lineTo(a0[0],a0[1]); g.closePath(); g.fill();
+      g.fillStyle='#7d8fb8'; g.beginPath(); g.moveTo(c2[0],c2[1]); g.lineTo(b[0],b[1]); g.lineTo(b0[0],b0[1]); g.lineTo(d0[0],d0[1]); g.closePath(); g.fill();
+      g.fillStyle='#b8c6ee'; g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.lineTo(c2[0],c2[1]); g.lineTo(d[0],d[1]); g.closePath(); g.fill();
+      for(var q=0;q<Math.min(e.carry,6);q++){ var u=q%3,v=(q/3)|0,pt=P(cx-5+u*5,cz-4+v*8,16+5); g.fillStyle='#35f0ff'; g.fillRect(pt[0]-2*A,pt[1]-6*A,4*A,7*A); }
+      g.restore(); });
+  });
   if(R.guard) person(R.guard.view.o,R.guard.x,R.guard.y,R.guard.ang,{},-3);
   for(var k in trk){ if(trk[k].seen!==frameNo) delete trk[k]; }
 }
