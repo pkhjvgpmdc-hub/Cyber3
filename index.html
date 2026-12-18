@@ -786,7 +786,7 @@ function elecOf(score){return 0.15*(1+0.05*score);}
 function defaults(){
   var cfg=[];for(var i=0;i<12;i++) cfg.push(null);
   cfg[0]=cfgNew();   // un poste de base déjà installé au départ
-  return {money:100,closeAt:24*60,day:1,rep:3,price:2.5,fibre:false,ac:false,cart:false,neon:false,drinks:0,staff:0,roles:[],dead:[],pcAge:[0,0,0,0,0,0,0,0,0,0,0,0],pcUse:['mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed'],maint:[0,0,0,0,0,0,0,0,0,0,0,0],used:{day:0,list:[]},guard:false,pcCfg:cfg,reno:0,me:{cpu:0,gpu:0,ssd:0,mic:0,act:'free'},fur:{sofa:0,table:0,rug:0,chairs:0,poufs:0,plants:0},arc:[null,null,null,null]};
+  return {money:100,closeAt:24*60,day:1,rep:3,price:2.5,fibre:false,ac:false,cart:false,neon:false,drinks:0,staff:0,roles:[],dead:[],pcAge:[0,0,0,0,0,0,0,0,0,0,0,0],pcHrs:[0,0,0,0,0,0,0,0,0,0,0,0],pcUse:['mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed','mixed'],maint:[0,0,0,0,0,0,0,0,0,0,0,0],used:{day:0,list:[]},guard:false,pcCfg:cfg,reno:0,me:{cpu:0,gpu:0,ssd:0,mic:0,act:'free'},fur:{sofa:0,table:0,rug:0,chairs:0,poufs:0,plants:0},arc:[null,null,null,null]};
 }
 function load(){
   try{
@@ -796,7 +796,8 @@ function load(){
     var o=JSON.parse(raw), d=defaults();
     if(typeof o.staff==='boolean') o.staff=o.staff?1:0;
     if(!Array.isArray(o.roles)) o.roles=[];
-    ['pcAge','maint'].forEach(function(k){ var a=Array.isArray(o[k])?o[k]:[]; o[k]=[]; for(var q=0;q<12;q++){ var v=+a[q]; o[k].push(isFinite(v)&&v>0?Math.min(v,k==='pcAge'?2000:2000):0); } });
+    if(!Array.isArray(o.pcHrs)) o.pcHrs=(Array.isArray(o.pcAge)?o.pcAge.slice():[]);   // anciennes sauvegardes : on part de l'âge connu
+    ['pcAge','pcHrs','maint'].forEach(function(k){ var a=Array.isArray(o[k])?o[k]:[]; o[k]=[]; for(var q=0;q<12;q++){ var v=+a[q]; o[k].push(isFinite(v)&&v>0?Math.min(v,k==='pcHrs'?5000:2000):0); } });
     var ua=Array.isArray(o.pcUse)?o.pcUse:[]; o.pcUse=[]; for(var uq=0;uq<12;uq++) o.pcUse.push(USEKEYS.indexOf(ua[uq])>=0?ua[uq]:'mixed');
     (function(){ var u=o.used; if(!u||typeof u!=='object'||!Array.isArray(u.list)) { o.used={day:0,list:[]}; return; } u.day=+u.day||0; u.list=u.list.slice(0,4).filter(function(x){ return x&&x.cfg&&typeof x.price==='number'; }).map(function(x){ var n=cfgNew(); CATS.forEach(function(k){ var v=x.cfg[k[0]]; n[k[0]]=(typeof v==='number'&&v>=0&&v<PARTS[k[0]].length)?v|0:0; }); n.use=Math.max(0,Math.min(2,x.cfg.use|0)); return {cfg:n,age:clamp(+x.age||0,0,PC_LIFE*0.9),price:Math.max(1,Math.round(x.price)),sold:!!x.sold}; }); })();
     if(!Array.isArray(o.dead)) o.dead=[]; o.dead=o.dead.filter(function(i){ return i>=0&&i<12&&i===(i|0); });
@@ -830,10 +831,14 @@ var SLOT=[];
 var USE_COST=10;
 var PC_LIFE=250, MAINT_COST=12, MAINT_MIN=300;   // durée de vie (h de jeu), entretien (€, minutes de jeu)
 function ageOf(i){ return S.pcAge[i]||0; }
+var HRS_LIFE=1500, HRS_RISK=1000;   // durée de vie totale (h de jeu) et début du risque croissant
+function hrsOf(i){ return S.pcHrs[i]||0; }
+function hrsRisk(i){ return clamp((hrsOf(i)-HRS_RISK)/(HRS_LIFE-HRS_RISK),0,1.6); }
+function maintFactor(i){ var h=hrsOf(i); return h<500?1:(h<1000?1-0.375*(h-500)/500:Math.max(0.25,0.625-0.375*(h-1000)/500)); }
 function healthOf(i){ return clamp(1-ageOf(i)/PC_LIFE,0,1); }
-function wearMult(i){ var a=ageOf(i)/PC_LIFE; if(a<0.5) return 0.1+0.9*(a/0.5); return Math.min(4,1+4*(a-0.5)); }
+function wearMult(i){ var a=ageOf(i)/PC_LIFE; if(a<0.2) return 0.09; if(a<0.5) return 0.09+0.91*((a-0.2)/0.3); return Math.min(4,1+4*(a-0.5)); }
 function healthLabel(i){ var h=healthOf(i); return h>=0.8?'Neuf':(h>=0.55?'Bon état':(h>=0.3?'Fatigué':'Fin de vie')); }
-function sellValue(i){ var cf=S.pcCfg[i]; if(!cf) return 0; var v=cfgValue(cf)*0.5*(0.35+0.65*healthOf(i)); if(SLOT[i]&&SLOT[i].dead) v=cfgValue(cf)*0.08; return Math.round(v); }
+function sellValue(i){ var cf=S.pcCfg[i]; if(!cf) return 0; var v=cfgValue(cf)*0.5*(0.35+0.65*healthOf(i))*(1-0.4*Math.min(1,hrsOf(i)/HRS_LIFE)); if(SLOT[i]&&SLOT[i].dead) v=cfgValue(cf)*0.08; return Math.round(v); }
 var REPAIR_T=[0,3,10];   // durée de réparation (s) : panne légère / grave ; niveau 3 = hors service
 function cfgValue(cf){ var v=0; CATS.forEach(function(k){ v+=(PARTS[k[0]][cf[k[0]]]||{c:0}).c; }); return v; }
 function replaceCost(i){ return Math.round(cfgValue(S.pcCfg[i]||cfgNew())*0.6); }
@@ -1449,7 +1454,7 @@ function spawnClient(){
   c.remain=c.len;
   if(!ok){
     c.state='refuse'; c.path=[{x:400,y:470},{x:400,y:514}];
-    addRep(-0.03); floatTxt(400,462,'Trop cher','#ff9a9a'); R.lost++;
+    var weak=type==='gamer'&&bestScore()<GAMER_MIN; addRep(-0.03); floatTxt(400,462,weak?'PC trop faible':'Trop cher',weak?'#ffc06a':'#ff9a9a'); R.lost++;
   }else if(entryQueue().length>=6||R.clients.filter(isWaiter).length>=9){
     c.state='refuse'; c.path=[{x:400,y:470},{x:400,y:514}];
     addRep(-0.02); floatTxt(400,462,'Complet','#ff9a9a'); R.lost++;
@@ -1580,15 +1585,15 @@ function updateClients(dts,dtm){
           c.played+=dtm; c.remain-=dtm;
           c.bill+=rateOf(sc)*useRate(c,pc.i)*dtm/60;
           R.elec+=dtm/60*elecOf(sc)*useElec(pc.i);
-          S.pcAge[pc.i]=ageOf(pc.i)+dtm/60;
+          S.pcAge[pc.i]=ageOf(pc.i)+dtm/60; S.pcHrs[pc.i]=hrsOf(pc.i)+dtm/60;
         }
         if(c.drinkAt!==null&&c.played>=c.drinkAt&&c.remain>0){
           c.drinkAt=null;
           if(S.drinks>0){ c.drinkReq={t:0}; }
         }
-        if(Math.random()<breakRate()*wearMult(pc.i)*dtm){
+        if(Math.random()<breakRate()*wearMult(pc.i)*(1+3*hrsRisk(pc.i))*dtm){
           pc.state='broken'; pc.brokenT=0; pc.repair=0; pc.fixing=false;
-          var rr=Math.random(); pc.sev=rr<0.6?1:(rr<0.9?2:3); pc.dead=pc.sev===3;
+          var rr=Math.random(), hr=hrsRisk(pc.i), p3=0.1+0.5*hr, p1=0.6*(1-0.5*Math.min(1,hr)); pc.sev=rr<p1?1:(rr<1-p3?2:3); if(pc.sev===3&&healthOf(pc.i)>=0.55&&hrsOf(pc.i)<HRS_RISK) pc.sev=2; pc.dead=pc.sev===3;
           if(pc.dead){ if(S.dead.indexOf(pc.i)<0) S.dead.push(pc.i); log('Le poste '+(pc.i+1)+' est hors service : il faut le remplacer ('+eur(replaceCost(pc.i))+').'); }
           else log('Le poste '+(pc.i+1)+(pc.sev===2?' a une panne grave.':' est en panne.'));
         }
@@ -1646,7 +1651,7 @@ function repairFee(pc){ if(pc.dead) return 0; var v=cfgValue(S.pcCfg[pc.i]||cfgN
 function repairPc(pc){
   var wasDead=pc.dead, fee=repairFee(pc);
   if(fee>0){ if(pc.byTech) fee=Math.round(fee*0.7); fee=Math.min(fee,Math.max(0,Math.floor(S.money))); S.money-=fee; R.repairCost=(R.repairCost||0)+fee; if(fee>0) log('Réparation poste '+(pc.i+1)+' : pièces '+eur(fee)+'.'); }
-  pc.byTech=false; if(wasDead) S.pcAge[pc.i]=0; pc.repair=0; pc.fixing=false; pc.state=pc.client?'busy':'free'; pc.brokenT=0; pc.sev=0; pc.dead=false;
+  pc.byTech=false; if(wasDead){ S.pcAge[pc.i]=0; S.pcHrs[pc.i]=0; } pc.repair=0; pc.fixing=false; pc.state=pc.client?'busy':'free'; pc.brokenT=0; pc.sev=0; pc.dead=false;
   var di=S.dead.indexOf(pc.i); if(di>=0) S.dead.splice(di,1);
   floatTxt(pc.cx,pc.dy-24,wasDead?'Poste remplacé':'Réparé','#4dffb0'); spark(pc.cx,pc.cy,'#4dffb0');
 }
@@ -1671,7 +1676,7 @@ function updateRepairs(dts){
     if(S.maint[i]>0){
       var hasTech=R.emps.some(function(e){ return e.role==='tech'||e.role==='poly'; });
       S.maint[i]-=dts*GM_PER_SEC*(hasTech?1.5:1);
-      if(S.maint[i]<=0){ S.maint[i]=0; if(s.state==='maint') s.state='free'; S.pcAge[i]=Math.max(0,ageOf(i)-PC_LIFE*0.4); floatTxt(s.cx,s.dy-24,'Entretien terminé','#4dffb0'); log('Entretien terminé sur le poste '+(i+1)+' : état « '+healthLabel(i).toLowerCase()+' ».'); save(); }
+      if(S.maint[i]<=0){ S.maint[i]=0; if(s.state==='maint') s.state='free'; S.pcAge[i]=Math.max(0,ageOf(i)-PC_LIFE*0.4*maintFactor(i)); floatTxt(s.cx,s.dy-24,'Entretien terminé','#4dffb0'); log('Entretien terminé sur le poste '+(i+1)+' : état « '+healthLabel(i).toLowerCase()+' ».'); save(); }
     }
   }
 }
@@ -1714,6 +1719,12 @@ function empFind(e){
     if(!S.pcCfg[i]||!canDo(e,'tech')) continue; var pc=SLOT[i];
     if(pc.state==='broken'&&!pc.dead&&!pc.fixing&&!pc.rClaim&&!inSteps(e,'pc',pc)) offer({pri:2,d:dist(e.x,e.y,pc.lane,pc.sy),steps:[{go:i},{act:'repair',pc:pc}],pcc:pc});
   }
+  if(e.role==='tech'&&S.money>=MAINT_COST){
+    for(var mi=0;mi<12;mi++){
+      if(!S.pcCfg[mi]) continue; var mp=SLOT[mi];
+      if(mp.state==='free'&&!mp.client&&!mp.dead&&!mp.mClaim&&!(S.maint[mi]>0)&&healthOf(mi)<0.6&&!inSteps(e,'pc',mp)) offer({pri:1,d:dist(e.x,e.y,mp.lane,mp.sy),steps:[{go:mi},{act:'maint',pc:mp}],pcc2:mp});
+    }
+  }
   var inFlight=0; R.clients.forEach(function(c){ if(c.claim) inFlight++; });
   if(canDo(e,'serv')&&S.drinks>inFlight){
     var spare=e.carry-cupsQueued(e);
@@ -1734,10 +1745,11 @@ function empRelease(e){
     if(st.act==='deliver'&&st.c&&st.c.claim===e) st.c.claim=false;
     if(st.act==='cashin'&&st.c&&st.c.cClaim===e) st.c.cClaim=null;
     if(st.act==='repair'&&st.pc&&st.pc.rClaim===e) st.pc.rClaim=null;
+    if(st.act==='maint'&&st.pc&&st.pc.mClaim===e) st.pc.mClaim=null;
   });
   e.steps=[]; e.carry=0; e.path=[];
 }
-function empClaim(e,t){ if(t.claim) t.claim.claim=e; if(t.cc) t.cc.cClaim=e; if(t.pcc) t.pcc.rClaim=e; e.pri=Math.max(e.pri||0,t.pri); }
+function empClaim(e,t){ if(t.claim) t.claim.claim=e; if(t.cc) t.cc.cClaim=e; if(t.pcc) t.pcc.rClaim=e; if(t.pcc2) t.pcc2.mClaim=e; e.pri=Math.max(e.pri||0,t.pri); }
 function empPlan(e){
   var t=empFind(e);
   if(t){ e.pri=0; empClaim(e,t); e.steps=t.steps; return; }
@@ -1798,6 +1810,11 @@ function updateEmp(e,dts){
     if(st.c.state!=='sit'){ if(st.c.claim===e) st.c.claim=false; e.steps.shift(); return; }
     var gp=stepPos(e,st);
     e.path=dist(e.x,e.y,gp.x,gp.y)<2?[]:route(e,gp);
+    return;
+  }
+  if(st.act==='maint'){
+    var mp2=st.pc; mp2.mClaim=null; e.steps.shift();
+    if(mp2.state==='free'&&!mp2.client&&!mp2.dead&&S.money>=MAINT_COST&&!(S.maint[mp2.i]>0)){ S.money-=MAINT_COST; S.maint[mp2.i]=MAINT_MIN; mp2.state='maint'; log('Le technicien lance l\u2019entretien du poste '+(mp2.i+1)+'.'); save(); }
     return;
   }
   if(st.act==='repair'){
@@ -2022,7 +2039,7 @@ function prebCost(id){ var p=PREB[id]; return Math.round((chassis()+cfgParts(p.c
 Object.keys(PREB).forEach(function(id){
   ITEMS.push({id:id,title:function(){return PREB[id].n;},desc:function(){return 'PC monté, usage '+USES[PREB[id].use].n.toLowerCase()+' : 10 % moins cher qu\u2019à la carte.';},
     cost:function(){ return count()>=12?0:prebCost(id); },done:function(){ return count()>=12; },doneLabel:'Salle pleine',label:function(){ return eur(prebCost(id)); },
-    buy:function(){ var sl=firstFree(); if(sl<0) return; var p=PREB[id]; S.pcCfg[sl]=cfgCopy(p.cfg); S.pcUse[sl]=p.use; S.pcAge[sl]=0; S.maint[sl]=0; B.slot=firstFree(); log(p.n+' installé au poste '+(sl+1)+'.'); }});
+    buy:function(){ var sl=firstFree(); if(sl<0) return; var p=PREB[id]; S.pcCfg[sl]=cfgCopy(p.cfg); S.pcUse[sl]=p.use; S.pcAge[sl]=0; S.pcHrs[sl]=0; S.maint[sl]=0; B.slot=firstFree(); log(p.n+' installé au poste '+(sl+1)+'.'); }});
 });
 
 /* ---------- Boutique d'occasion ---------- */
@@ -2044,7 +2061,7 @@ for(var un=0;un<4;un++)(function(n){
     cost:function(){ var o=usedOffer(n); return (!o||o.sold||count()>=12)?0:o.price; },
     done:function(){ var o=usedOffer(n); return !o||o.sold||count()>=12; },
     doneLabel:'Vendu',label:function(){ var o=usedOffer(n); return o&&!o.sold?eur(o.price):'Vendu'; },
-    buy:function(){ var o=usedOffer(n),sl=firstFree(); if(!o||o.sold||sl<0) return; o.sold=true; S.pcCfg[sl]=cfgCopy(o.cfg); S.pcUse[sl]=USEKEYS[o.cfg.use|0]||'mixed'; S.pcAge[sl]=o.age; S.maint[sl]=0; B.slot=firstFree(); log('PC d\u2019occasion installé au poste '+(sl+1)+'.'); }});
+    buy:function(){ var o=usedOffer(n),sl=firstFree(); if(!o||o.sold||sl<0) return; o.sold=true; S.pcCfg[sl]=cfgCopy(o.cfg); S.pcUse[sl]=USEKEYS[o.cfg.use|0]||'mixed'; S.pcAge[sl]=o.age; S.pcHrs[sl]=o.age; S.maint[sl]=0; B.slot=firstFree(); log('PC d\u2019occasion installé au poste '+(sl+1)+'.'); }});
 })(un);
 ARCT.forEach(function(t,i){
   ITEMS.push({box:'arc',id:'arc'+i,title:function(){return t.n;},
@@ -2176,7 +2193,7 @@ $('#buyBtn').addEventListener('click',function(){
   if(S.money<cost||!buildChanged()) return;
   if(B.target==='new'){
     if(count()>=12||B.slot<0||S.pcCfg[B.slot]) return;
-    S.pcCfg[B.slot]=cfgCopy(B.sel); S.pcAge[B.slot]=0; S.maint[B.slot]=0; S.pcUse[B.slot]=USEKEYS[B.sel.use|0]||'mixed'; S.money-=cost;
+    S.pcCfg[B.slot]=cfgCopy(B.sel); S.pcAge[B.slot]=0; S.pcHrs[B.slot]=0; S.maint[B.slot]=0; S.pcUse[B.slot]=USEKEYS[B.sel.use|0]||'mixed'; S.money-=cost;
     log('Poste '+(B.slot+1)+' installé.');
     B.sel=cfgNew(); B.slot=firstFree(); B.wiz=0;
   }else{
@@ -2201,7 +2218,7 @@ function updateShop(){
 function updatePrice(){
   $('#pVal').textContent=eur(S.price);
   var pct=Math.round(clamp(overpricing()/1.6,0,1)*100);
-  $('#pNote').textContent=pct===0?'Tout le monde accepte ce tarif':(pct+' % trouvent ça trop cher');
+  $('#pNote').textContent=(pct===0?'Tout le monde accepte ce tarif':(pct+' % trouvent ça trop cher'))+(bestScore()<GAMER_MIN?' · les gamers (≈25 %) veulent un PC d\u2019au moins '+num1(GAMER_MIN)+' de puissance':'');
 }
 $('#pDown').addEventListener('click',function(){S.price=Math.max(1,Math.round((S.price-0.5)*10)/10);updatePrice();save();if(R.shopOpen)renderBuilder();});
 $('#pUp').addEventListener('click',function(){S.price=Math.min(10,Math.round((S.price+0.5)*10)/10);updatePrice();save();if(R.shopOpen)renderBuilder();});
@@ -2262,7 +2279,7 @@ function itemInfo(id){
     case 'used0': case 'used1': case 'used2': case 'used3':
       var uo=usedOffer(+id.slice(4)); if(!uo||uo.sold) return {name:'Vendu',fx:'Revenez demain',cond:'Nouvel arrivage chaque jour'};
       var uc=uo.cfg, uh=clamp(1-uo.age/PC_LIFE,0,1);
-      return {name:'Occasion · '+USES[USEKEYS[uc.use|0]||'mixed'].n+' · '+(uh>=0.8?'Neuf':uh>=0.55?'Bon état':uh>=0.3?'Fatigué':'Fin de vie'),fx:'Puissance '+num1(cfgScore(uc))+' · '+PARTS.cpu[uc.cpu].n+' · '+PARTS.gpu[uc.gpu].n,cond:PARTS.screen[uc.screen].n+' · '+Math.round(uo.age)+' h de vol · pannes plus fréquentes'};
+      return {name:'Occasion · '+USES[USEKEYS[uc.use|0]||'mixed'].n+' · '+(uh>=0.8?'Neuf':uh>=0.55?'Bon état':uh>=0.3?'Fatigué':'Fin de vie'),fx:'Puissance '+num1(cfgScore(uc))+' · '+PARTS.cpu[uc.cpu].n+' · '+PARTS.gpu[uc.gpu].n,cond:PARTS.screen[uc.screen].n+' · '+Math.round(uo.age)+' h de jeu sur '+HRS_LIFE+' · pannes plus fréquentes'};
     case 'reno': return {name:S.reno>=3?'Local entièrement rénové':'Rénovation · étape '+(S.reno+1),fx:S.reno>=3?'Rien à rénover':'Plus de clients, local plus agréable',cond:'Actuellement : '+RENO[S.reno].name+(S.reno<3?'. Travaux : '+RENO[S.reno].up+'.':'')};
     case 'sofa': return {name:S.fur.sofa===0?'Canapé d’occasion':'Canapé neuf',fx:S.fur.sofa===0?'2 places pour patienter':'3 places · remplace l’ancien',cond:'Les clients assis commandent des boissons'};
     case 'table': return {name:'Table basse',fx:'Ambiance du coin cosy',cond:'Pour poser les verres'};
@@ -2643,8 +2660,8 @@ function refreshPcPanel(){
   var s=SLOT[i], h=healthOf(i), cf=S.pcCfg[i];
   pcEl('ppTitle').textContent='Poste '+(i+1)+' · '+(s.dead?'hors service':(s.state==='maint'?'en entretien':(s.state==='broken'?'en panne':(s.state==='busy'?'occupé':'libre'))));
   var bar=pcEl('ppBar'); bar.style.width=Math.round(h*100)+'%'; bar.style.background=h>=0.55?'#4dffb0':(h>=0.3?'#ffd166':'#ff5d7a');
-  pcEl('ppHealth').textContent=healthLabel(i)+' · '+Math.round(h*100)+' % · '+Math.round(ageOf(i))+' h de jeu';
-  pcEl('ppRisk').textContent=s.dead?'Il faut le remplacer ou le vendre comme épave.':('Risque de panne : ×'+num1(wearMult(i))+(S.ac?' (clim)':''));
+  pcEl('ppHealth').textContent=healthLabel(i)+' · '+Math.round(h*100)+' % · '+Math.round(hrsOf(i))+' h de jeu sur '+HRS_LIFE;
+  pcEl('ppRisk').textContent=s.dead?'Il faut le remplacer ou le vendre comme épave.':('Risque de panne : ×'+num1(wearMult(i)*(1+3*hrsRisk(i)))+(S.ac?' (clim)':'')+(hrsRisk(i)>0?' · fin de vie proche':'')+(maintFactor(i)<1?' · entretien moins efficace ('+Math.round(40*maintFactor(i))+' %)':''));
   var ug=pcEl('ppUse'); ug.hidden=!!s.dead;
   USEKEYS.forEach(function(k,qi){ var ub=ug.children[qi]; ub.setAttribute('aria-pressed',String(useOf(i)===k)); ub.disabled=(useOf(i)===k)||!(s.state==='free'&&!s.client)||S.money<USE_COST; });
   pcEl('ppUseFx').textContent='Usage '+USES[useOf(i)].n.toLowerCase()+' : '+USES[useOf(i)].fx+(useOf(i)==='gaming'&&scoreOf(i)<GAMER_MIN?' (puissance trop faible pour les gamers)':'');
@@ -2660,7 +2677,7 @@ function refreshPcPanel(){
 }
 function sellPc(i){
   var s=SLOT[i]; if(!S.pcCfg[i]||!(s.dead||(s.state==='free'&&!s.client))) return; S.pcUse[i]='mixed';
-  var v=sellValue(i); S.money+=v; S.pcCfg[i]=null; S.pcAge[i]=0; S.maint[i]=0;
+  var v=sellValue(i); S.money+=v; S.pcCfg[i]=null; S.pcAge[i]=0; S.pcHrs[i]=0; S.maint[i]=0;
   var di=S.dead.indexOf(i); if(di>=0) S.dead.splice(di,1);
   s.state='free'; s.dead=false; s.sev=0; s.client=null; s.repair=0; s.fixing=false; s.rClaim=null;
   floatTxt(s.cx,s.dy-24,'Vendu +'+eur(v),'#ffd166'); log('Poste '+(i+1)+' vendu : +'+eur(v)+'.'); save(); closePcPanel(); if(R.shopOpen){ renderBuilder(); updateShop(); }
@@ -2675,7 +2692,7 @@ function sellPc(i){
   pcEl('ppSell').addEventListener('click',function(){ if(PP.conf>0){ sellPc(PP.i); } else { PP.conf=3; refreshPcPanel(); } });
   pcEl('ppRepl').addEventListener('click',function(){ var i=PP.i, s=SLOT[i], rc=replaceCost(i); if(i<0||!s.dead||S.money<rc) return; S.money-=rc; repairPc(s); save(); refreshPcPanel(); });
 })();
-window.CC={repairPc:repairPc,S:S,R:R,SLOT:SLOT,ARCPOS:ARCPOS,ARCT:ARCT,PARTS:PARTS,GLOW:GLOW,GLOW_MON:GLOW_MON,cfgKey:cfgKey,eur:eur,num1:num1,isWaiter:isWaiter,
+window.CC={maintFactor:maintFactor,hrsRisk:hrsRisk,syncEmps:syncEmps,setSpeed:setSpeed,repairPc:repairPc,empFind:empFind,S:S,R:R,SLOT:SLOT,ARCPOS:ARCPOS,ARCT:ARCT,PARTS:PARTS,GLOW:GLOW,GLOW_MON:GLOW_MON,cfgKey:cfgKey,eur:eur,num1:num1,isWaiter:isWaiter,
   DOOR:DOOR,OWNER:OWNER,HOME:HOME,POST:POST,frontPayer:frontPayer,minStation:minStation,count:count,tapAt:tapAt,PAL:PAL,
   get seats(){return SEATS;},get arcu(){return ARCU;},cfgScore:cfgScore};
 boot();
